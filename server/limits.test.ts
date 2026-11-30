@@ -23,6 +23,15 @@ function turn(...texts: string[]): AgentTimelineItem[] {
 const NOW = new Date("2026-09-23T04:30:00Z");
 
 describe("detectClaudeLimit", () => {
+  it("recognises the five-hour failure and Sydney reset without matching prose", () => {
+    const message = "You've hit your 5-hour limit · resets 2pm (Australia/Sydney)";
+    const now = new Date("2026-11-30T22:34:00Z");
+    expect(detectClaudeLimit({ outcome: failed(message), turnId: null, timeline: [] }, now)).toMatchObject({ kind: "window", resetsAt: "2026-12-01T03:00:00.000Z" });
+    expect(detectClaudeLimit({ outcome: completed, timeline: turn(`[System Error] ${message}`) }, now)?.kind).toBe("window");
+    for (const text of ["You've hit your 5-hour limit on GitHub", "You've hit your 5-hour API rate limit", "You've used 90% of your 5-hour limit"]) {
+      expect(detectClaudeLimit({ outcome: failed(text), timeline: [] }, now)).toBeNull();
+    }
+  });
   it("recognises a session limit in a completed turn", () => {
     const hit = detectClaudeLimit(
       { outcome: completed, timeline: turn("Working on it.", "You've hit your session limit · resets 3pm (Asia/Kolkata)") },

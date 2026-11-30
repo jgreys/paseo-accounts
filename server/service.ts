@@ -140,9 +140,9 @@ interface AgentInfo {
 type ReopenOutcome = "reopened" | "deferred" | "closed" | "failed";
 type Problem = { kind: "limit"; hit: LimitHit } | { kind: "signed_out" };
 
-/** The agent has a running CLI session (idle between turns counts). */
+/** An errored turn can leave its CLI session alive; it must also be reopened to change accounts. */
 function isLive(status: string): boolean {
-  return status === "idle" || status === "running" || status === "initializing";
+  return status === "idle" || status === "running" || status === "initializing" || status === "error";
 }
 
 function emptySummary(): ReopenSummary {
