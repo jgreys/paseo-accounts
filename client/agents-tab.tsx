@@ -128,6 +128,7 @@ function AgentRow({
   const text = useText(theme);
   const colors = theme.colors;
   const running = agent.status === "running";
+  const current = pending ?? account;
   return (
     <View
       style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 10, borderTopWidth: divided ? 1 : 0, borderTopColor: colors.border }}
@@ -154,7 +155,7 @@ function AgentRow({
             {agent.title ?? "Untitled agent"}
           </Text>
           <Text style={[text.small, { fontSize: 11 }]} numberOfLines={1}>
-            {[agent.cwd ? folderName(agent.cwd) : null, running ? "working" : agent.status === "error" ? "stopped with an error" : "idle", pending ? `still on ${pending.label} until it restarts` : null]
+            {[agent.cwd ? folderName(agent.cwd) : null, running ? "working" : agent.status === "error" ? "stopped with an error" : "idle", pending ? `${pending.label} → ${account?.label ?? "selected account"} (${running || agent.status === "initializing" ? "after this turn" : "switch pending"})` : null]
               .filter(Boolean)
               .join(" · ")}
           </Text>
@@ -162,7 +163,7 @@ function AgentRow({
       </Pressable>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Account: ${account?.label ?? "none"}. Change`}
+        accessibilityLabel={`Account: ${current?.label ?? "none"}. Change`}
         disabled={checked !== undefined}
         onPress={onMove}
         style={({ pressed }) => ({
@@ -179,9 +180,9 @@ function AgentRow({
           opacity: pressed ? 0.7 : 1,
         })}
       >
-        {account ? <Dot color={toneColor(theme, roomTone(account))} size={6} /> : null}
+        {current ? <Dot color={toneColor(theme, roomTone(current))} size={6} /> : null}
         <Text style={{ flexShrink: 1, color: colors.foreground, fontSize: 12, fontWeight: "600" }} numberOfLines={1}>
-          {account ? shortLabel(account, 14) : "Choose"}
+          {current ? shortLabel(current, 14) : "Choose"}
         </Text>
         {agent.pinned ? <Icon name="Pin" size={11} color={colors.foregroundMuted} /> : null}
         <Icon name="ChevronsUpDown" size={12} color={colors.foregroundMuted} />

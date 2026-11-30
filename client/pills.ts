@@ -138,7 +138,7 @@ export function contributePills(client: PluginClientContext, store: AccountsStor
   };
 }
 
-function buttonFor(
+export function buttonFor(
   client: PluginClientContext,
   store: AccountsStore,
   state: StateView,
@@ -149,11 +149,12 @@ function buttonFor(
   if (!family) return null;
   const accounts = state.accounts.filter((account) => account.family === family);
   const route = state.agents.find((entry) => entry.agentId === agent.id);
-  const current =
+  const target =
     accounts.find((account) => account.id === route?.accountId) ??
     accounts.find((account) => account.isDefault) ??
     accounts[0];
-  if (!current) return null;
+  if (!target) return null;
+  const current = accounts.find((account) => account.id === route?.pendingAccountId) ?? target;
   // A banked reset is worth offering right where the agent stopped, even with a single account.
   const resets = current.usage?.resets ?? null;
   const offerReset = resets !== null && (current.status === "limited" || resets.usableNow);
@@ -173,7 +174,10 @@ function buttonFor(
   if (accounts.length < 2 && !(current.status === "limited" && (offerReset || offerFork))) return null;
 
   const choose = (accountId: string | null) => async () => {
-    await store.rpc(setAgentAccount, { agentId: agent.id, accountId });
+    const result = await store.rpc(setAgentAccount, { agentId: agent.id, accountId });
+    if (result.failed.length > 0) {
+      throw new Error(`Account switch failed: ${result.failed.map((failure) => failure.error).join("; ")}. The switch could not be confirmed. Check the account status and retry.`);
+    }
   };
 
   // Codex threads can't change ChatGPT accounts in place; picking one continues in a new agent.
@@ -233,9 +237,11 @@ function buttonFor(
     },
   });
 
-  const pending = route?.pendingAccountId ? " (after this turn)" : "";
+  const pending = route?.pendingAccountId
+    ? ` → ${shortLabel(target)} (${route.status === "running" || route.status === "initializing" ? "after this turn" : "switch pending"})`
+    : "";
   return {
-    title: `Account: ${current.label}${current.email && current.email !== current.label ? ` (${current.email})` : ""}`,
+    title: `Account: ${current.label}${current.email && current.email !== current.label ? ` (${current.email})` : ""}${pending}`,
     icon: current.status === "limited" ? "CircleAlert" : "CircleUserRound",
     label: `${shortLabel(current)}${pending}`,
     behavior: { kind: "menu", items },

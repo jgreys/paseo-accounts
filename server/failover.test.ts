@@ -60,6 +60,7 @@ function fakePaseo() {
   const notes: Array<{ from: string | null; to: string; outcome: string; detail: string | null }> = [];
   const agent = { id: AGENT, provider: "claude", status: "idle", archivedAt: null, lastUserMessageAt: "2026-09-23T07:00:00.000Z" };
   const paseo = {
+    providers: { listAvailable: async () => ({ providers: [] }) },
     config: { get: async () => ({ config: { providers: {} } }) },
     agents: {
       list: async () => ({ entries: [{ agent }], pageInfo: { hasMore: false, nextCursor: null } }),
@@ -74,12 +75,13 @@ function fakePaseo() {
       }),
     },
   };
-  return { paseo, sent, notes };
+  return { paseo, sent, notes, agent };
 }
 
 interface SetUpOptions {
   /** How `paseo agent reload` ends. */
   reload?: "works" | "fails" | "times out";
+  status?: string;
   /** Reads turns with a real detector instead of taking every failed turn for a limit. */
   detectLimit?: FamilyAdapter["detectLimit"];
 }
@@ -89,6 +91,8 @@ async function setUp(state: Partial<StoredState>, hit: () => LimitHit, options: 
   await store.update((draft) => Object.assign(draft, state));
   const reopened: string[] = [];
   const fake = fakePaseo();
+  fake.agent.status = options.status ?? "idle";
+  const environments: unknown[] = [];
   const context = { paseo: fake.paseo } as never;
   // Paseo asks for the new session's environment before it closes the old session, so the hook has
   // run by the time `paseo agent reload` returns, even when the reload then failed.
@@ -98,7 +102,7 @@ async function setUp(state: Partial<StoredState>, hit: () => LimitHit, options: 
     locate: async () => "/usr/local/bin/paseo",
     reopen: async (id: string) => {
       reopened.push(id);
-      await reopenedSession();
+      environments.push(await reopenedSession());
       if (options.reload === "fails") {
         return { ok: false as const, error: "Timed out closing previous session during refresh", timedOut: false };
       }
@@ -119,7 +123,7 @@ async function setUp(state: Partial<StoredState>, hit: () => LimitHit, options: 
       { agent: { id: AGENT, provider: "claude" }, turnId: "t", outcome: { kind: "failed", error: { message: "limit" } }, timeline: [] } as never,
       context,
     );
-  return { service, store, reopened, limitTurn, ...fake };
+  return { service, store, reopened, environments, limitTurn, ...fake };
 }
 
 const inFuture = () => new Date(Date.now() + 30 * 60_000).toISOString();
@@ -1112,5 +1116,57 @@ describe("paid extra usage", () => {
 
   it("still counts it full when it has no extra usage", async () => {
     expect((await setUpFull(false, true)).limitedUntil).not.toBeNull();
+  });
+});
+
+describe("errored Claude sessions", () => {
+  const initial = () => ({
+    accounts: [account(MAIN, "primary", "main"), account(HELLO, "secondary", "managed")] as never,
+    defaults: { claude: MAIN, codex: null },
+    sessions: { [AGENT]: { accountId: MAIN, family: "claude" as const, openedAt: "2026-09-23T07:00:00.000Z" } },
+  });
+  const unused = () => { throw new Error("use the real detector"); };
+
+  it("switches an errored session on the real five-hour notice without continuing", async () => {
+    const { service, paseo, store, reopened, sent, environments } = await setUp(initial(), unused, { status: "error", detectLimit: detectClaudeLimit });
+    service.setPreferences(preferences.schema.parse({ autoContinue: false }));
+    await service.onTurnEnded({ agent: { id: AGENT, provider: "claude" }, turnId: "t", outcome: { kind: "failed", error: { message: "You've hit your 5-hour limit · resets 2pm (Australia/Sydney)" } }, timeline: [] } as never, { paseo } as never);
+    expect(reopened).toEqual([AGENT]);
+    expect((await store.read()).sessions[AGENT]?.accountId).toBe(HELLO);
+    expect(environments[0]).toMatchObject({ env: { CLAUDE_CONFIG_DIR: join(tmpdir(), HELLO) } });
+    expect(sent).toEqual([]);
+  });
+
+  it("shows the actual errored session and permits a failed manual switch to be retried", async () => {
+    const options: SetUpOptions = { status: "error", reload: "fails" };
+    const { service, paseo, store, reopened, sent, environments, notes } = await setUp(initial(), unused, options);
+    service.setPreferences(preferences.schema.parse({ autoContinue: false }));
+    const failed = await service.setAgentAccount(paseo as never, AGENT, HELLO);
+    expect(failed.failed).toHaveLength(1);
+    expect((await store.read()).sessions[AGENT]?.accountId).toBe(MAIN);
+    expect((await service.view(paseo as never)).agents[0]).toMatchObject({ accountId: HELLO, pendingAccountId: MAIN, status: "error" });
+    expect(notes.some((note) => note.outcome === "switched")).toBe(false);
+    options.reload = "works";
+    expect((await service.setAgentAccount(paseo as never, AGENT, HELLO)).reopened).toEqual([AGENT]);
+    expect(reopened).toEqual([AGENT, AGENT]);
+    expect(environments[1]).toMatchObject({ env: { CLAUDE_CONFIG_DIR: join(tmpdir(), HELLO) } });
+    expect((await service.view(paseo as never)).agents[0]).toMatchObject({ accountId: HELLO, pendingAccountId: null });
+    expect(sent).toEqual([]);
+  });
+
+  it.each(["running", "initializing"])("defers a manual switch while %s", async (status) => {
+    const { service, paseo, agent, reopened } = await setUp(initial(), unused, { status, detectLimit: detectClaudeLimit });
+    expect((await service.setAgentAccount(paseo as never, AGENT, HELLO)).deferred).toEqual([AGENT]);
+    expect(reopened).toEqual([]);
+    agent.status = "error";
+    await service.onTurnEnded({ agent, turnId: "t", outcome: { kind: "failed", error: { message: "unrelated failure" } }, timeline: [] } as never, { paseo } as never);
+    expect(reopened).toEqual([AGENT]);
+  });
+
+  it.each(["closed", "archived"])("does not reopen a %s agent", async (status) => {
+    const { service, paseo, agent, reopened } = await setUp(initial(), unused, { status: status === "archived" ? "error" : status });
+    if (status === "archived") Object.assign(agent, { archivedAt: "2026-09-23T08:00:00Z" });
+    await service.setAgentAccount(paseo as never, AGENT, HELLO);
+    expect(reopened).toEqual([]);
   });
 });
