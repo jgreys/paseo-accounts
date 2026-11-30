@@ -56,3 +56,26 @@ backup while the plugin is stopped. Reload affected stopped sessions if needed.
 Use the same procedure to return to upstream once it releases the fix.
 
 Backups can contain credentials. Never commit or attach them to a PR.
+
+## Deployment verification: 2026-12-01
+
+The fork was installed on the affected Linux daemon running Paseo 0.18.2 at
+`318cd36062e39f1160cbd853b9c28af027ba4d8d`. The managed source is
+`https://github.com/sketch34/paseo-accounts.git`, with runtime ID `paseo-accounts`.
+Upstream review: https://github.com/jgreys/paseo-accounts/pull/7.
+
+Saved preferences matched the backup byte for byte after replacement. Account
+IDs, credential-home paths and backed-up files were preserved. Automatic switching
+remained enabled and automatic continuation remained disabled.
+
+Before switching, the installed fix's state RPC reported both affected agents in
+`error`, with the secondary account as destination and the original account in
+`pendingAccountId`. Calling the same account-selection RPC used by the dropdown
+returned each agent in `reopened`, with no deferred or failed entries. Both
+recorded sessions then used the secondary account and `pendingAccountId` cleared.
+No work prompts were sent. UI behavior was tested at the account-button/action
+level; desktop/mobile visual inspection was not performed.
+
+The previous upstream revision for rollback is
+`b7e043fdb7c92087c70727a1d7b0155e0b6d6ac3`. The private backup is retained on the
+daemon host under its user's local state directory; it is not part of this repo.
