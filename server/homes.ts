@@ -14,6 +14,8 @@ interface OverlaySpec {
   /** Directories created in main up front so they are shared rather than created per account. */
   shareDirs: readonly string[];
   isPrivate(name: string): boolean;
+  /** Entries an earlier sync shared that are per account now: their links are removed. */
+  unshare?: readonly string[];
 }
 
 const SYNC_TTL_MS = 30_000;
@@ -53,6 +55,12 @@ async function syncOverlay(home: string, spec: OverlaySpec): Promise<void> {
     } catch (error) {
       console.warn(`[paseo-accounts] could not share ${name} with ${home}`, error instanceof Error ? error.message : error);
     }
+  }
+
+  // Stop sharing what became per account. Only links go: what the CLI wrote here itself stays.
+  for (const name of spec.unshare ?? []) {
+    const link = join(home, name);
+    if ((await lstat(link).catch(() => null))?.isSymbolicLink()) await unlink(link).catch(() => undefined);
   }
 
   // Drop links whose target disappeared from main.
@@ -287,16 +295,28 @@ async function syncClaudeGlobalConfig(home: string): Promise<void> {
   }
 }
 
-export async function prepareClaudeHome(home: string, force = false): Promise<void> {
-  const last = lastSync.get(home);
+/** Conversation history: transcripts, prompt history, and the per-session state that goes with them. */
+const CLAUDE_HISTORY_DIRS = ["projects", "file-history", "todos", "plans", "tasks", "session-env", "shell-snapshots"] as const;
+const CLAUDE_HISTORY = new Set<string>([...CLAUDE_HISTORY_DIRS, "history.jsonl", "paste-cache"]);
+
+/**
+ * `shareHistory: false` keeps each account's conversations in its own home instead of the CLI
+ * login's. History the account already shared stays in the CLI login's folder.
+ */
+export async function prepareClaudeHome(home: string, force = false, options: { shareHistory?: boolean } = {}): Promise<void> {
+  const shareHistory = options.shareHistory ?? true;
+  const key = shareHistory ? home : `${home}\0own-history`;
+  const last = lastSync.get(key);
   if (!force && last && Date.now() - last < SYNC_TTL_MS) return;
   await syncOverlay(home, {
     main: mainClaudeDir(),
-    shareDirs: ["projects", "file-history", "todos", "plans", "tasks", "session-env", "shell-snapshots"],
-    isPrivate: claudePrivate,
+    shareDirs: shareHistory ? CLAUDE_HISTORY_DIRS : [],
+    isPrivate: shareHistory ? claudePrivate : (name) => claudePrivate(name) || CLAUDE_HISTORY.has(name),
+    unshare: shareHistory ? [] : [...CLAUDE_HISTORY],
   });
   await syncClaudeGlobalConfig(home);
-  lastSync.set(home, Date.now());
+  lastSync.delete(shareHistory ? `${home}\0own-history` : home);
+  lastSync.set(key, Date.now());
 }
 
 // --------------------------------------------------------------------------- Codex

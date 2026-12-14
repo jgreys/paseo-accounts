@@ -180,6 +180,13 @@ export function PreferenceSections({ theme, store }: { theme: PluginSurfaceProps
             onValueChange={(balanceNewAgents) => save({ balanceNewAgents })}
           />
           <SettingsSwitch
+            label="Share Claude history between accounts"
+            hint="Off: each added Claude account keeps its own conversation history, and a Claude chat stays on the account it started on; moving it starts a new agent there. Chats already started on an added account keep their history in the CLI login's folder, so change this before you start any."
+            value={settings.values.shareClaudeHistory}
+            disabled={settings.saving}
+            onValueChange={(shareClaudeHistory) => save({ shareClaudeHistory })}
+          />
+          <SettingsSwitch
             label="Move open agents when the default changes"
             hint="Off: open agents stay on the account they're using, even after they reopen. New agents, and agents that aren't open at the time, use the new default."
             value={settings.values.moveAgentsOnDefaultChange}

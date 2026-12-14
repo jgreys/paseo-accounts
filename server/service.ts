@@ -52,6 +52,7 @@ import { Reopener } from "./reopen";
 import { SwitchGuard } from "./switch-guard";
 import { loadReadings, mergeUsage, saveReadings, showLimit } from "./usage";
 import { usageKey, usageReport } from "./usage-source";
+import { mainCheckout } from "./project";
 import { chooseAccount, dedicatedElsewhere, folderAccount, isLimited, isUsable, mostAvailable, type PickOptions } from "./routing";
 import {
   MAIN_ACCOUNT_ID,
@@ -99,6 +100,7 @@ const DEFAULT_PREFERENCES: Preferences = {
   continuePrompt: DEFAULT_CONTINUE_PROMPT,
   moveAgentsOnDefaultChange: true,
   balanceNewAgents: false,
+  shareClaudeHistory: true,
   showComposerPill: true,
   autoRedeem: false,
   forkOtherProvider: false,
@@ -439,10 +441,12 @@ export class Service {
         );
       }
     }
+    const project = (await mainCheckout(request.cwd)) ?? undefined;
     const decision = chooseAccount(state, {
       agentId: request.agentId,
       family,
       cwd: request.cwd,
+      project,
       reason: request.reason,
       now,
       autoSwitch: this.prefs.autoSwitch,
@@ -461,7 +465,8 @@ export class Service {
     const seenBinding = state.bindings[request.agentId]?.accountId;
     const bindingChanged = decision.bind !== null && seenBinding !== decision.bind.accountId;
     const recorded = state.sessions[request.agentId];
-    const sessionChanged = interactive && (recorded?.accountId !== account.id || recorded?.cwd !== request.cwd);
+    const sessionChanged =
+      interactive && (recorded?.accountId !== account.id || recorded?.cwd !== request.cwd || recorded?.project !== project);
     if (bindingChanged || sessionChanged) {
       await this.store.update((draft) => {
         // Don't overwrite a choice the user made while this decision was being taken.
@@ -469,7 +474,13 @@ export class Service {
           draft.bindings[request.agentId] = decision.bind;
         }
         if (interactive) {
-          draft.sessions[request.agentId] = { accountId: account.id, family, openedAt: new Date(now).toISOString(), cwd: request.cwd };
+          draft.sessions[request.agentId] = {
+            accountId: account.id,
+            family,
+            openedAt: new Date(now).toISOString(),
+            cwd: request.cwd,
+            ...(project ? { project } : {}),
+          };
         }
       });
     }
@@ -654,7 +665,7 @@ export class Service {
       }
       return;
     }
-    const reserved = dedicatedElsewhere(latest, latest.sessions[agentId]?.cwd);
+    const reserved = dedicatedElsewhere(latest, latest.sessions[agentId]?.cwd, latest.sessions[agentId]?.project);
     const next = this.pick(latest, family, now, new Set([...reserved, account.id]));
     if (!next) {
       if (problem.kind === "limit" && problem.hit.kind === "window" && this.prefs.autoRedeem && !account.disabled) {
@@ -753,21 +764,21 @@ export class Service {
       return;
     }
 
-    // A ChatGPT thread can't move to another account; carry the work on in a new agent there.
+    // This conversation can't move to another account; carry the work on in a new agent there.
     if (!this.prefs.autoContinue) {
       await this.appendRow(paseo, agentId, {
         ...base,
         to: next.label,
         reason,
         outcome: "stayed",
-        detail: `New ChatGPT agents will use ${next.label}.`,
+        detail: `New ${FAMILY_LABEL[family]} agents will use ${next.label}.`,
       });
       return;
     }
     const why =
       reason === "limit"
-        ? `its ChatGPT account (${account.label}) reached its usage limit`
-        : `its ChatGPT account (${account.label}) was signed out`;
+        ? `its ${FAMILY_LABEL[family]} account (${account.label}) reached its usage limit`
+        : `its ${FAMILY_LABEL[family]} account (${account.label}) was signed out`;
     try {
       const continuation = await this.continueElsewhere(paseo, agentId, next, why, timeline, "auto");
       this.switchGuard.note(agentId, now);
@@ -808,7 +819,7 @@ export class Service {
     if (!account || !this.switchGuard.allows(agentId, now)) return;
     const binding = state.bindings[agentId];
     if (binding?.source === "user") return; // Chosen on purpose: leave it until it actually runs out.
-    const reserved = dedicatedElsewhere(state, state.sessions[agentId]?.cwd);
+    const reserved = dedicatedElsewhere(state, state.sessions[agentId]?.cwd, state.sessions[agentId]?.project);
     const next = this.pick(state, family, now, new Set([...reserved, accountId]));
     const nextUsed = next ? fullness(next.id) : null;
     if (!next || (nextUsed !== null && nextUsed >= line)) return;
@@ -1069,7 +1080,7 @@ export class Service {
         const now = Date.now();
         const latest = await this.store.read();
         if (this.runningOn(latest, agentId, family) !== accountId) continue;
-        const reserved = dedicatedElsewhere(latest, latest.sessions[agentId]?.cwd);
+        const reserved = dedicatedElsewhere(latest, latest.sessions[agentId]?.cwd, latest.sessions[agentId]?.project);
         const next = this.pick(latest, family, now, new Set([...reserved, accountId]));
         if (!next) return;
         await this.store.update((draft) => {
@@ -1172,8 +1183,8 @@ export class Service {
           families[candidate.family] === candidate.family
             ? candidate.family
             : Object.keys(families).find((id) => families[id] === candidate.family);
-        const reserved = dedicatedElsewhere(state, state.sessions[agentId]?.cwd);
-        const dedicated = folderAccount(state, candidate.family, state.sessions[agentId]?.cwd);
+        const reserved = dedicatedElsewhere(state, state.sessions[agentId]?.cwd, state.sessions[agentId]?.project);
+        const dedicated = folderAccount(state, candidate.family, state.sessions[agentId]?.cwd, state.sessions[agentId]?.project);
         account =
           (dedicated && isUsable(dedicated, Date.now()) ? dedicated : undefined) ??
           (provider ? this.pick(state, candidate.family, Date.now(), reserved) : undefined);
@@ -1848,7 +1859,7 @@ export class Service {
           paseo,
           agentId,
           target,
-          `you moved the work to your ChatGPT account "${target.label}"`,
+          `you moved the work to your ${FAMILY_LABEL[family]} account "${target.label}"`,
           undefined,
           "user",
         );
@@ -1891,7 +1902,7 @@ export class Service {
       const info = await agentInfo(paseo, agentId);
       const family = info ? families[info.provider] : undefined;
       if (info && family && !this.adapters[family].portable && info.hasHistory) {
-        summary.skipped.push({ agentId, reason: "ChatGPT conversations move one at a time" });
+        summary.skipped.push({ agentId, reason: `${FAMILY_LABEL[family]} conversations move one at a time` });
         continue;
       }
       try {
@@ -1934,7 +1945,7 @@ export class Service {
       if (stranded.length > 0) {
         const one = stranded.length === 1;
         throw new Error(
-          `${stranded.length} ChatGPT conversation${one ? "" : "s"} still ${one ? "runs" : "run"} on ${account.label} and can't move to another account. Archive ${
+          `${stranded.length} ${FAMILY_LABEL[account.family]} conversation${one ? "" : "s"} still ${one ? "runs" : "run"} on ${account.label} and can't move to another account. Archive ${
             one ? "it" : "them"
           } (the work stays in your files) or continue ${one ? "it" : "them"} on another account from the account button, then remove ${account.label}.`,
         );

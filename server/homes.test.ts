@@ -135,6 +135,46 @@ describe("prepareClaudeHome", () => {
   });
 });
 
+describe("prepareClaudeHome with history per account", () => {
+  it("keeps conversations in the account's own home and still shares configuration", async () => {
+    const main = join(root, "main");
+    const home = join(root, "homes", "claude-a");
+    process.env.CLAUDE_CONFIG_DIR = main;
+    await mkdir(join(main, "projects", "-work"), { recursive: true });
+    await mkdir(join(main, "skills"), { recursive: true });
+    await writeFile(join(main, "history.jsonl"), "");
+    await writeFile(join(main, "settings.json"), "{}");
+    await writeFile(join(main, ".claude.json"), "{}");
+
+    await prepareClaudeHome(home, true, { shareHistory: false });
+
+    expect(await lstat(join(home, "projects")).catch(() => null)).toBeNull();
+    expect(await lstat(join(home, "history.jsonl")).catch(() => null)).toBeNull();
+    expect(await isLinkTo(join(home, "settings.json"), join(main, "settings.json"))).toBe(true);
+    expect(await isLinkTo(join(home, "skills"), join(main, "skills"))).toBe(true);
+  });
+
+  it("stops sharing history a home shared before, and leaves the account's own alone", async () => {
+    const main = join(root, "main");
+    const home = join(root, "homes", "claude-a");
+    process.env.CLAUDE_CONFIG_DIR = main;
+    await mkdir(join(main, "projects", "-work"), { recursive: true });
+    await writeFile(join(main, ".claude.json"), "{}");
+    await prepareClaudeHome(home, true);
+    expect(await isLinkTo(join(home, "projects"), join(main, "projects"))).toBe(true);
+
+    await prepareClaudeHome(home, true, { shareHistory: false });
+    expect(await lstat(join(home, "projects")).catch(() => null)).toBeNull();
+    expect((await lstat(join(main, "projects", "-work"))).isDirectory()).toBe(true);
+
+    await mkdir(join(home, "projects", "-own"), { recursive: true });
+    await prepareClaudeHome(home, true, { shareHistory: false });
+    await prepareClaudeHome(home, true);
+    expect((await lstat(join(home, "projects"))).isSymbolicLink()).toBe(false);
+    expect((await lstat(join(home, "projects", "-own"))).isDirectory()).toBe(true);
+  });
+});
+
 describe("prepareCodexHome", () => {
   it("shares sessions and config but not credentials, caches or databases", async () => {
     const main = join(root, "codex");

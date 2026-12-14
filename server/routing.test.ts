@@ -255,6 +255,24 @@ describe("folder rules", () => {
     expect(route(state, "/p/web-app")).toBe("claude-main");
   });
 
+  it("follows a project into a worktree kept outside its folder", () => {
+    const state = stateWith([main, work, hub], { folders });
+    const worktree = "/home/me/.paseo/worktrees/abc/quiet-otter";
+    expect(route(state, worktree)).toBe("claude-main");
+    expect(route(state, worktree, { project: "/p/hub/api" })).toBe("claude-hub");
+    // A rule on the worktree's own folder still wins when it is deeper than the project's.
+    const pinned = stateWith([main, work, hub], { folders: [...folders, { path: "/home/me/.paseo/worktrees/abc", accountId: "claude-work" }] });
+    expect(route(pinned, worktree, { project: "/p/hub" })).toBe("claude-work");
+  });
+
+  it("remembers a worktree's project when the session reopens", () => {
+    const state = stateWith([main, work, hub], {
+      folders,
+      sessions: { "agent-1": { accountId: "claude-main", family: "claude", openedAt: "x", cwd: "/w/abc/quiet-otter", project: "/p/hub" } },
+    });
+    expect(chooseAccount(state, { ...base, reason: "refresh", usageOf: () => null })?.account.id).toBe("claude-hub");
+  });
+
   it("picks the deepest matching folder", () => {
     const state = stateWith([main, work, hub], { folders: [...folders, { path: "/p/hub/api/", accountId: "claude-work" }] });
     expect(route(state, "/p/hub/api/x")).toBe("claude-work");

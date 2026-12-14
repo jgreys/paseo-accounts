@@ -20,6 +20,7 @@ const values = {
   autoSwitch: true,
   autoContinue: true,
   balanceNewAgents: true,
+  shareClaudeHistory: true,
   autoRedeem: false,
   spendExtraUsage: false,
   forkOtherProvider: false,

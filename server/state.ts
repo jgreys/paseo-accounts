@@ -50,6 +50,8 @@ export const LiveSessionSchema = z.object({
   openedAt: z.string(),
   /** The agent's working folder, so folder rules apply when it reopens. */
   cwd: z.string().optional(),
+  /** The main checkout `cwd` is a worktree of, when it lies elsewhere, so folder rules follow the project. */
+  project: z.string().optional(),
 });
 export type LiveSession = z.infer<typeof LiveSessionSchema>;
 

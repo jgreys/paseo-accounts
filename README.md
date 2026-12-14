@@ -80,6 +80,16 @@ Then open **Accounts** in the sidebar.
 Press the folder button on an account card and list folders, one per line (`~/code/web-app`). Then:
 
 - Agents whose working folder is in one of them (or below it) use that account. The deepest matching folder wins.
+- A Git worktree counts as its repository's main checkout too, so a Paseo worktree (kept under `~/.paseo/worktrees`) follows its project's folder.
+
+### Claude history per account
+
+Added Claude accounts share the CLI login's conversation history, so a chat can move between them. Turn off **Share Claude history between accounts** (Accounts → Settings) to keep each account's history in its own folder instead:
+
+- Settings, skills, plugins and MCP config stay shared. Transcripts, prompt history and per-session state do not.
+- A Claude chat then stays on the account it started on, the way a ChatGPT one does. Moving it, by hand or at a limit, starts a new agent on the other account with a summary of the work so far.
+- Chats started on an added account while history was shared keep their transcripts in the CLI login's folder, so they can't be resumed after the change. Turn it off before you start any.
+- Turning it back on shares history for accounts added afterwards. An account that already has its own keeps it.
 - No other agent is balanced or failed over onto it. It stays reserved for its folders.
 - A choice you make for one agent (account button, `/account`) still wins over the folder.
 - If the folder's account hits its limit, its agents fail over to your other accounts and come back once it has room.

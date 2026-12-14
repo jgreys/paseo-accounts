@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Folder rules follow a project into its Git worktrees, so a Paseo worktree under `~/.paseo/worktrees` uses the account of its repository's folder.
+- New setting, **Share Claude history between accounts** (on by default). Off, each added Claude account keeps its own conversation history and a Claude chat stays on the account it started on.
+
 ## 1.1.0 - 2026-11-01
 
 - **Select** in the Agents tab moves several agents to another account at once. Agents that can't move are listed with the reason.

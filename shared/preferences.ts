@@ -36,6 +36,11 @@ export const preferences = defineSettings({
      * full like any other; on, it stays usable after the other accounts, until its budget runs out.
      */
     spendExtraUsage: z.boolean().default(false),
+    /**
+     * Added Claude accounts share the CLI login's conversation history. Off, each account keeps its
+     * own, and a Claude conversation stays on the account it started on, like a ChatGPT one.
+     */
+    shareClaudeHistory: z.boolean().default(true),
     /** Show the account pill in the composer of Claude and Codex agents. */
     showComposerPill: z.boolean().default(true),
     /**

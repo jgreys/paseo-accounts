@@ -54,7 +54,12 @@ const OVERRIDING_AUTH = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANT
 
 export class ClaudeAdapter implements FamilyAdapter {
   readonly family = "claude" as const;
-  readonly portable = true;
+  /** Added accounts share the CLI login's conversation history. Off, each account keeps its own. */
+  shareHistory = true;
+  /** A conversation can only reopen on another account when that account can read its transcript. */
+  get portable(): boolean {
+    return this.shareHistory;
+  }
   /** Anthropic's usage endpoint answers 429 to rapid repeats. */
   readonly usageSpacingMs = 90_000;
   private readonly renewing = new Map<string, Promise<Credentials | null>>();
@@ -77,7 +82,7 @@ export class ClaudeAdapter implements FamilyAdapter {
   }
 
   prepareHome(home: string): Promise<void> {
-    return prepareClaudeHome(home);
+    return prepareClaudeHome(home, false, { shareHistory: this.shareHistory });
   }
 
   async identity(home: string | null): Promise<Identity> {

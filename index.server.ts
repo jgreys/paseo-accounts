@@ -31,8 +31,9 @@ import {
 } from "./shared/rpc";
 
 export default function contribute(server: PluginServerContext) {
+  const claude = new ClaudeAdapter();
   const service = new Service({
-    claude: new ClaudeAdapter(),
+    claude,
     codex: new CodexAdapter(),
     copilot: new CopilotAdapter(),
     kimi: new KimiAdapter(),
@@ -43,7 +44,9 @@ export default function contribute(server: PluginServerContext) {
 
   const settings = server.registerSettings(preferences);
   const applySettings = (state: PluginSettingsState<typeof preferences.schema>) => {
-    if (state.status === "ready") service.setPreferences(state.values);
+    if (state.status !== "ready") return;
+    claude.shareHistory = state.values.shareClaudeHistory;
+    service.setPreferences(state.values);
   };
   void settings.read().then(applySettings, (error: unknown) => console.error("[paseo-accounts] could not read preferences", describe(error)));
   const stopSettings = settings.subscribe(applySettings);

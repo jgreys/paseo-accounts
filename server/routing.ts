@@ -109,22 +109,27 @@ export function inFolder(cwd: string, folder: string): boolean {
   return cwd === base || cwd.startsWith(`${base}/`);
 }
 
-/** The account dedicated to the deepest folder holding `cwd`, if any. */
-export function folderAccount(state: StoredState, family: Family, cwd: string | undefined): StoredAccount | undefined {
-  if (!cwd) return undefined;
+/** The account dedicated to the deepest folder holding `cwd` or the `project` it is a worktree of, if any. */
+export function folderAccount(state: StoredState, family: Family, cwd: string | undefined, project?: string): StoredAccount | undefined {
+  if (!cwd && !project) return undefined;
   let best: { length: number; account: StoredAccount } | undefined;
   for (const rule of state.folders) {
     const account = findAccount(state, rule.accountId);
-    if (!account || account.family !== family || !inFolder(cwd, rule.path)) continue;
+    if (!account || account.family !== family || !worksIn(rule.path, cwd, project)) continue;
     if (!best || rule.path.length > best.length) best = { length: rule.path.length, account };
   }
   return best?.account;
 }
 
-/** Accounts dedicated to folders `cwd` is not in: balancing and failover never pick them. */
-export function dedicatedElsewhere(state: StoredState, cwd: string | undefined): Set<string> {
-  const here = new Set(state.folders.filter((rule) => cwd && inFolder(cwd, rule.path)).map((rule) => rule.accountId));
+/** Accounts dedicated to folders the agent is not working in: balancing and failover never pick them. */
+export function dedicatedElsewhere(state: StoredState, cwd: string | undefined, project?: string): Set<string> {
+  const here = new Set(state.folders.filter((rule) => worksIn(rule.path, cwd, project)).map((rule) => rule.accountId));
   return new Set(state.folders.map((rule) => rule.accountId).filter((id) => !here.has(id)));
+}
+
+/** A worktree kept outside its project's folder still counts as working in that project. */
+function worksIn(folder: string, cwd: string | undefined, project: string | undefined): boolean {
+  return Boolean((cwd && inFolder(cwd, folder)) || (project && inFolder(project, folder)));
 }
 
 export interface RouteInput {
@@ -132,6 +137,8 @@ export interface RouteInput {
   family: Family;
   /** The agent's working folder; falls back to the one recorded when its session last opened. */
   cwd?: string;
+  /** The main checkout `cwd` is a worktree of, when it lies elsewhere. Read with `cwd`: both given, or both recorded. */
+  project?: string;
   reason: "create" | "resume" | "refresh" | "import";
   now: number;
   autoSwitch: boolean;
@@ -172,11 +179,12 @@ export function chooseAccount(state: StoredState, input: RouteInput): RouteDecis
   let account = bound && bound.family === input.family ? bound : undefined;
   let bind: Binding | null = null;
   const cwd = input.cwd ?? state.sessions[input.agentId]?.cwd;
-  const reserved = dedicatedElsewhere(state, cwd);
+  const project = input.cwd === undefined ? state.sessions[input.agentId]?.project : input.project;
+  const reserved = dedicatedElsewhere(state, cwd, project);
 
   // A folder's account beats automatic picks, but not a choice made for this agent. After a limit
   // moved the agent off it, the agent stays put until the folder's account is usable again.
-  const dedicated = folderAccount(state, input.family, cwd);
+  const dedicated = folderAccount(state, input.family, cwd, project);
   const automatic =
     dedicated !== undefined && (binding?.source === "balance" || (binding?.source === "auto" && isUsable(dedicated, input.now)));
   if (dedicated && (!account || automatic)) {
