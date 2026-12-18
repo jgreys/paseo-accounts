@@ -80,6 +80,10 @@ export default function contribute(server: PluginServerContext) {
       console.error(`[paseo-accounts] failover for ${event.agent.id} failed`, describe(error));
     });
   });
+  server.on("agent.permission_requested", (event) => {
+    void service.cancelQuotaResume(event.agent.id).catch(() => undefined);
+  });
+  server.on("agent.closed", event => service.onAgentClosed(event.agent.id));
   server.on("agent.archived", (event) => {
     void service.onAgentArchived(event.agent.id).catch(() => undefined);
   });

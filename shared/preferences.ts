@@ -12,6 +12,7 @@ export const preferences = defineSettings({
   schema: z.object({
     /** Move an agent to another account of the same provider when its account hits a usage limit. */
     autoSwitch: z.boolean().default(true),
+    autoResumeOnQuotaReset: z.boolean().default(false),
     /** After an automatic switch, send a follow-up so the interrupted turn keeps going. */
     autoContinue: z.boolean().default(true),
     continuePrompt: z.string().trim().min(1).max(500).default(DEFAULT_CONTINUE_PROMPT),
