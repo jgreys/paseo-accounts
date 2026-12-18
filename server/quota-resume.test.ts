@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { PluginLifecycleEvents } from "@getpaseo/plugin/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { preferences } from "../shared/preferences";
 import type { UsageRead } from "./adapter";
@@ -116,11 +117,17 @@ describe("Codex quota resume", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["user_message", "assistant_message", "notification"])("rejects a later %s even on the same turn", async type => {
-    const { entries, refresh, send } = await setup();
-    entries.push({ turnId, item: { type, message: "stopped" } });
+  const laterItems = [
+    { type: "user_message", text: "stopped" },
+    { type: "assistant_message", text: "stopped" },
+    { type: "notification", level: "info", message: "stopped" },
+  ] as const satisfies PluginLifecycleEvents["agent.turn_ended"]["timeline"];
+  it.each(laterItems)("rejects a later $type even on the same turn", async item => {
+    const { entries, refresh, send, store } = await setup();
+    entries.push({ turnId, item });
     await refresh();
     expect(send).not.toHaveBeenCalled();
+    expect((await store.read()).quotaResumes[id]).toMatchObject({ pending: false, attempted: false });
   });
 
   it("ignores a completed turn quoting an earlier limit", async () => {
