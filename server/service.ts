@@ -48,6 +48,8 @@ import { Mutex } from "./json-file";
 import { canSignInWithBrowser } from "./machine";
 import { equivalentMode } from "./modes";
 import { homesDir } from "./paths";
+import { AntigravityResumes } from "./antigravity-resume";
+import { QuotaResumes } from "./quota-resume";
 import { Reopener } from "./reopen";
 import { SwitchGuard } from "./switch-guard";
 import { loadReadings, mergeUsage, saveReadings, showLimit } from "./usage";
@@ -95,6 +97,7 @@ const ROUTING_WAIT_MS = 5_000;
 
 const DEFAULT_PREFERENCES: Preferences = {
   autoSwitch: true,
+  autoResumeOnQuotaReset: false,
   autoContinue: true,
   continuePrompt: DEFAULT_CONTINUE_PROMPT,
   moveAgentsOnDefaultChange: true,
@@ -187,15 +190,24 @@ export class Service {
   private timer: ReturnType<typeof setInterval> | null = null;
   private stopped = false;
 
+  private readonly nativeResumes = new AntigravityResumes();
+  private readonly resumes: QuotaResumes;
+  private resumeSettings = Promise.resolve();
+
   constructor(
     private readonly adapters: Record<Family, FamilyAdapter>,
     private readonly store = new StateStore(),
     private readonly families = new FamilyResolver(),
     private readonly reopener = new Reopener(),
-  ) {}
+  ) {
+    this.resumes = new QuotaResumes(store, adapters, (state, id, family) => this.targetFor(state, id, family));
+  }
 
   setPreferences(prefs: Preferences): void {
     this.prefs = prefs;
+    if (!prefs.autoResumeOnQuotaReset) this.nativeResumes.clear();
+    const applied = this.resumes.configure(prefs.autoResumeOnQuotaReset).catch(error => log("quota resume settings failed", error));
+    this.resumeSettings = Promise.all([this.resumeSettings, applied]).then(() => undefined);
   }
 
   /**
@@ -247,6 +259,9 @@ export class Service {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.nativeResumes.clear();
+    this.resumes.stop();
+    await this.resumeSettings;
     if (this.timer) clearInterval(this.timer);
     if (this.usageSave) {
       clearTimeout(this.usageSave);
@@ -287,9 +302,13 @@ export class Service {
       }
     }
     const state = await this.store.read();
+    if (this.paseo && this.prefs.autoResumeOnQuotaReset) {
+      void this.nativeResumes.check(this.paseo, this.prefs.continuePrompt).catch(() => undefined);
+    }
+    const waiting = new Set(Object.values(state.quotaResumes).filter(job => job.pending).map(job => job.accountId));
     for (const account of state.accounts) {
       const attempted = this.usageAttemptAt.get(account.id) ?? 0;
-      const busy = now - (this.activeAt.get(account.id) ?? 0) < ACTIVE_WINDOW_MS;
+      const busy = waiting.has(account.id) || now - (this.activeAt.get(account.id) ?? 0) < ACTIVE_WINDOW_MS;
       const isDefault = defaultAccount(state, account.family)?.id === account.id;
       const every = account.disabled ? USAGE_IDLE_MS : busy ? USAGE_BUSY_MS : isDefault ? USAGE_DEFAULT_MS : USAGE_IDLE_MS;
       if (account.signedIn && now - attempted > every) {
@@ -332,7 +351,10 @@ export class Service {
     const staleBindings = Object.entries(state.bindings).filter(([id, binding]) => !known.has(id) && old(binding.at));
     if (staleSessions.length === 0 && staleBindings.length === 0) return;
     await this.store.update((draft) => {
-      for (const [id] of staleSessions) delete draft.sessions[id];
+      for (const [id] of staleSessions) {
+        delete draft.sessions[id];
+        delete draft.quotaResumes[id];
+      }
       for (const [id] of staleBindings) delete draft.bindings[id];
     });
   }
@@ -403,6 +425,7 @@ export class Service {
   ): Promise<PluginSessionOpenRequest | undefined> {
     const routed = this.route(request, context);
     if (request.purpose !== "interactive") return routed;
+    if (this.prefs.autoResumeOnQuotaReset) this.nativeResumes.open(request, context.paseo);
     this.routing.set(routed, request.agentId);
     try {
       return await routed;
@@ -488,6 +511,7 @@ export class Service {
   /** A turn uses the account from its first token, so a long one keeps its usage fresh too. */
   async onTurnStarted(agent: { id: string; provider: string }, context: PluginHookContext): Promise<void> {
     this.attach(context.paseo);
+    await this.cancelQuotaResume(agent.id);
     const family = (await this.families.resolve(context.paseo))[agent.provider];
     if (!family) return;
     const accountId = this.runningOn(await this.store.read(), agent.id, family);
@@ -496,7 +520,15 @@ export class Service {
 
   async onTurnEnded(event: TurnEnded, context: PluginHookContext): Promise<void> {
     this.attach(context.paseo);
-    const family = (await this.families.resolve(context.paseo))[event.agent.provider];
+    if (event.agent.provider === "antigravity" && this.prefs.autoResumeOnQuotaReset) {
+      return this.nativeResumes.ended(event, context.paseo).catch(() => undefined);
+    }
+    const families = this.families.resolve(context.paseo);
+    if (this.prefs.autoResumeOnQuotaReset) {
+      await this.resumes.ended(event, families.then(map => map[event.agent.provider]))
+        .catch(error => log("could not record quota interruption", error));
+    }
+    const family = (await families)[event.agent.provider];
     if (!family) return;
     const adapter = this.adapters[family];
     const agentId = event.agent.id;
@@ -515,7 +547,16 @@ export class Service {
     if (accountId) void this.refreshUsage(accountId).catch(() => undefined);
   }
 
+  cancelQuotaResume(agentId: string): Promise<void> {
+    this.nativeResumes.cancel(agentId);
+    return this.resumes.cancel(agentId);
+  }
+
+  onAgentClosed(agentId: string) { this.nativeResumes.close(agentId); }
+
   async onAgentArchived(agentId: string): Promise<void> {
+    this.onAgentClosed(agentId);
+    await this.resumes.cancel(agentId);
     this.deferred.delete(agentId);
     this.switchGuard.forget(agentId);
     this.guardNoticeAt.delete(agentId);
@@ -703,6 +744,7 @@ export class Service {
           skipped: `Couldn't continue on another provider: ${describe(error)}`,
         }));
         if ("fork" in result) {
+          await this.resumes.cancel(agentId);
           this.switchGuard.note(agentId, now);
           await this.appendRow(paseo, agentId, {
             ...base,
@@ -770,6 +812,7 @@ export class Service {
         : `its ChatGPT account (${account.label}) was signed out`;
     try {
       const continuation = await this.continueElsewhere(paseo, agentId, next, why, timeline, "auto");
+      await this.resumes.cancel(agentId);
       this.switchGuard.note(agentId, now);
       await this.appendRow(paseo, agentId, {
         ...base,
@@ -1490,6 +1533,11 @@ export class Service {
       this.setUsage(accountId, mergeUsage(this.usage.get(accountId), usage));
       // Only a live reading may change an account's limit state.
       if (usage.windows.length === 0 || usage.error || usage.cached) return;
+      if ((account.family === "codex" || account.family === "claude") && !retryAt && this.prefs.autoResumeOnQuotaReset) {
+        await this.resumeSettings;
+        await this.resumes.observe(accountId, usage, this.paseo, this.switching, this.prefs.continuePrompt)
+          .catch(error => log("quota resume check failed", error));
+      }
       const now = Date.now();
       // Paid extra usage the user lets us spend keeps a full account usable; routing still ranks it after roomier ones.
       const paid = this.prefs.spendExtraUsage && extraLeft(usage.extra);

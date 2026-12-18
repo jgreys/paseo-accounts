@@ -81,6 +81,13 @@ export function PreferenceSections({ theme, store }: { theme: PluginSurfaceProps
             onValueChange={(autoSwitch) => save({ autoSwitch })}
           />
           <SettingsSwitch
+            label="Resume when quota resets"
+            hint="Check quota and send one follow-up in the same agent for Codex, Claude Code or Antigravity. Works with switching off."
+            value={settings.values.autoResumeOnQuotaReset}
+            disabled={settings.saving}
+            onValueChange={(autoResumeOnQuotaReset) => save({ autoResumeOnQuotaReset })}
+          />
+          <SettingsSwitch
             label="Keep going after a switch"
             hint="Sends the follow-up below so the interrupted task continues."
             value={settings.values.autoContinue}
@@ -91,7 +98,7 @@ export function PreferenceSections({ theme, store }: { theme: PluginSurfaceProps
             label="Follow-up message"
             initialValue={settings.values.continuePrompt}
             onChangeText={setPrompt}
-            disabled={settings.saving || !settings.values.autoContinue}
+            disabled={settings.saving || (!settings.values.autoContinue && !settings.values.autoResumeOnQuotaReset)}
             error={settings.saveError}
           />
           <SettingsAction

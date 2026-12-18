@@ -57,6 +57,22 @@ export type LiveSession = z.infer<typeof LiveSessionSchema>;
 export const FolderRuleSchema = z.object({ path: z.string(), accountId: z.string() });
 export type FolderRule = z.infer<typeof FolderRuleSchema>;
 
+const QuotaResumeSchema = z.object({
+  turnId: z.string().min(1),
+  provider: z.string(),
+  accountId: z.string(),
+  identity: z.string().nullable(),
+  family: z.enum(["codex", "claude"]).default("codex"),
+  attempted: z.boolean().optional(),
+  synthetic: z.boolean().optional(),
+  notice: z.string().optional(),
+  interruptedAt: z.number(),
+  resetAt: z.number().nullable(),
+  fullWindows: z.array(z.string()),
+  pending: z.boolean(),
+});
+export type QuotaResume = z.infer<typeof QuotaResumeSchema>;
+
 export const StoredStateSchema = z.object({
   version: z.literal(1).default(1),
   accounts: z.array(StoredAccountSchema).default([]),
@@ -66,6 +82,7 @@ export const StoredStateSchema = z.object({
   bindings: z.record(z.string(), BindingSchema).default({}),
   /** Which account each agent's live provider session was opened with. */
   sessions: z.record(z.string(), LiveSessionSchema).default({}),
+  quotaResumes: z.record(z.string(), QuotaResumeSchema).default({}),
   folders: z.array(FolderRuleSchema).default([]),
 });
 export type StoredState = z.infer<typeof StoredStateSchema>;
@@ -109,6 +126,7 @@ export function salvageState(raw: unknown): { state: StoredState; dropped: boole
       accounts,
       defaults,
       bindings: records(BindingSchema, source.bindings),
+      quotaResumes: records(QuotaResumeSchema, source.quotaResumes),
       sessions: records(LiveSessionSchema, source.sessions),
       folders: (Array.isArray(source.folders) ? source.folders : [])
         .map((entry) => keep(FolderRuleSchema, entry))
@@ -139,6 +157,17 @@ export class StateStore {
       const current = this.cached ?? (await this.load());
       const draft = structuredClone(current);
       change(draft);
+      // Invalidate in the same write, even if a later change switches back before the next poll.
+      for (const [id, job] of Object.entries(draft.quotaResumes)) {
+        if (!job.pending) continue;
+        const account = findAccount(draft, job.accountId);
+        const session = draft.sessions[id];
+        const binding = draft.bindings[id];
+        if (!account?.signedIn || account.disabled || account.family !== job.family || account.identity !== job.identity ||
+            session?.accountId !== job.accountId || session.family !== job.family || (binding && binding.accountId !== job.accountId)) {
+          job.pending = false;
+        }
+      }
       const next = StoredStateSchema.parse(draft);
       await writeJsonAtomic(this.path, next);
       this.cached = next;
